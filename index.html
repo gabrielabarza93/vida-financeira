@@ -228,7 +228,7 @@ async function setStatus(c,s,st){
   const novo = atual===st ? null : st;           // tocar de novo desfaz
   if(novo) docs[k]={data:s,cliente:c.nome,clienteId:c.id,status:novo}; else delete docs[k];
   render();
-  if(!db){toast('Entre na sua conta Claude para salvar.');return}
+  if(!db){toast('Entre na sua conta para salvar.');return}
   try{
     const ref=db.doc('atendimentos/'+k);
     if(novo) await ref.set({data:s,cliente:c.nome,clienteId:c.id,status:novo}); else await ref.delete();
@@ -242,7 +242,7 @@ async function setQtd(c,s){ // Entrefases: duas sessões no mesmo dia
   const antes={...d}, n=d.qtd===2?1:2;
   docs[k]={...d,qtd:n}; if(n===1) delete docs[k].qtd;
   render();
-  if(!db){toast('Entre na sua conta Claude para salvar.');return}
+  if(!db){toast('Entre na sua conta para salvar.');return}
   try{await db.doc('atendimentos/'+k).set(docs[k])}
   catch(e){docs[k]=antes;render();toast('Não consegui salvar. Toque de novo.')}
 }
@@ -251,7 +251,7 @@ async function salvarEvo(c,s,texto){
   const k=key(s,c), antes=evo[k], t=texto.trim();
   if(t) evo[k]={data:s,cliente:c.nome,clienteId:c.id,texto:t}; else delete evo[k];
   delete rasc[k]; delete evoAberto[k]; render();
-  if(!db){toast('Entre na sua conta Claude para salvar.');return}
+  if(!db){toast('Entre na sua conta para salvar.');return}
   try{const ref=db.doc('evolucoes/'+k); if(t) await ref.set(evo[k]); else await ref.delete(); toast('Evolução salva.')}
   catch(e){if(antes) evo[k]=antes; else delete evo[k]; evoAberto[k]=true; rasc[k]=texto; render(); toast('Não consegui salvar. Toque de novo.')}
 }
@@ -424,8 +424,13 @@ function efReceb(ym){ // o Entrefases paga no mês seguinte ao trabalho
   if(EF_HIST[ant]!=null) return {v:EF_HIST[ant],fonte:'extrato'};
   return {v:CL.filter(c=>c.ef).reduce((t,c)=>t+estimativa(c,ant,EF_FATOR),0)+extrasTot(ant),fonte:'app'};
 }
-const domReceb=ym=>CL.filter(c=>!c.ef).reduce((t,c)=>t+estimativa(c,ym,1),0);
-function entradas(ym){const p=prefDe(ym),ef=efReceb(ym),dm=domReceb(ym);return {p,ef,dm,total:p+ef.v+dm}}
+function domReceb(ym){ // o domiciliar também é pago no mês seguinte ao atendimento
+  const g=gdoc(ym); if(g.dom!=null) return {v:g.dom,fonte:'manual'};
+  const ant=addM(ym,-1);
+  if(ant<INICIO) return {v:0,fonte:'antes'};
+  return {v:CL.filter(c=>!c.ef).reduce((t,c)=>t+estimativa(c,ant,1),0),fonte:'app'};
+}
+function entradas(ym){const p=prefDe(ym),ef=efReceb(ym),dm=domReceb(ym);return {p,ef,dm,total:p+ef.v+dm.v}}
 function saidas(ym){const it=itensDe(ym),c=cartaoDe(ym);return {it,c,total:it.reduce((t,x)=>t+x.v,0)+c.v}}
 const FONTE={extrato:'do extrato de outubro',manual:'valor digitado por você',app:'estimado pelo app: sessões já marcadas + as demais a 85% (faltas justificadas)'};
 function viewGastos(){
@@ -437,8 +442,8 @@ function viewGastos(){
     <div class="fld inline"><span>Prefeitura</span>${mi('data-gk="pref"',e.p)}</div>
     <div class="fld inline"><span>Entrefases (trabalho de ${MES[parseInt(ant.slice(5),10)-1]})</span>${mi('data-gk="ef"',e.ef.v)}</div>
     <p class="leg" style="margin-top:-6px">${FONTE[e.ef.fonte]}.${e.ef.fonte==='manual'?' Apague o valor para voltar ao cálculo do app.':''}</p>
-    <div class="row"><span>Domiciliar (automático)</span><b>${brl(e.dm)}</b></div>
-    <p class="leg" style="margin-top:-6px">Sessões já realizadas + as previstas ainda sem marcação, direto da aba Mês.</p></div>`;
+    <div class="fld inline"><span>Domiciliar (atendimentos de ${MES[parseInt(ant.slice(5),10)-1]})</span>${mi('data-gk="dom"',e.dm.v)}</div>
+    <p class="leg" style="margin-top:-6px">${e.dm.fonte==='manual'?'Valor digitado por você. Apague o valor para voltar ao cálculo do app.':e.dm.fonte==='antes'?'Atendimentos de antes de novembro ficam na sua planilha. Digite aqui o que você recebe neste mês, se quiser.':'Calculado pelas sessões do mês anterior: realizadas + as previstas sem marcação, direto da aba Mês.'}</p></div>`;
   const cartao=s.c, cn=CARTAO_NOTA[ym]||'Estimativa: parcelas que restam, assinaturas (~R$ 225) e gastos do dia a dia. Ajuste quando souber.';
   const pagoV=s.it.filter(x=>x.p).reduce((t,x)=>t+x.v,0)+(cartao.p?cartao.v:0);
   h+=`<div class="card"><div class="row"><span class="nome">Saídas</span><b>${brl(s.total)}</b></div>
@@ -456,13 +461,14 @@ function viewGastos(){
   return h;
 }
 async function saveG(ym){
-  if(!db){toast('Entre na sua conta Claude para salvar.');return}
+  if(!db){toast('Entre na sua conta para salvar.');return}
   try{await db.doc('gastos/'+ym).set(gastos[ym])}catch(e){toast('Não consegui salvar. Tente de novo.')}
 }
 function gChange(t){
   const ym=gmes, g=gdoc(ym), k=t.dataset.gk, i=t.dataset.gi!=null?+t.dataset.gi:null;
   if(k==='pref') g.pref=num(t.value);
   else if(k==='ef'){ if(String(t.value).trim()==='') delete g.ef; else g.ef=num(t.value); }
+  else if(k==='dom'){ if(String(t.value).trim()==='') delete g.dom; else g.dom=num(t.value); }
   else if(k==='cartao') g.cartao=num(t.value);
   else if(k==='cartaopago') g.cartaoPago=t.checked;
   else if(k==='iv'||k==='ip'){
