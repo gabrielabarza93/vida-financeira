@@ -131,6 +131,7 @@ table.pan{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;
 .ov h2{font-family:Fraunces,serif;color:#7d2040;margin:0 0 10px}.ov label{display:block;margin:10px 0;font-size:14px}.ov input[type=file]{display:block;margin-top:4px;max-width:100%}
 .bt{background:#7d2040;color:#fff;border:0;border-radius:12px;padding:12px 18px;font:600 15px Figtree,system-ui,sans-serif;margin:8px 6px 0 0;min-height:44px;cursor:pointer}.bt.alt{background:#eadfd2;color:#5e3a42}.mut{color:#8a7a74;font-size:13px}
 .gear{background:none;border:0;font-size:20px;color:#7d2040;padding:8px;min-width:44px;min-height:44px;cursor:pointer}
+.detv{font-size:15px;text-align:right;padding-right:4px}
 </style>
 </head>
 <body>
@@ -155,7 +156,7 @@ table.pan{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;
 window.fbReady=new Promise(r=>{window.__fbResolve=r});
 let MOD={};
 // ---- Dados pessoais: vêm do banco depois do login (config/app), nada fica no código ----
-let CL=[], BASE_CL=[], pac={}, pedit=null, pconf=null, ORD_EF={}, RECESSO_EF=[], PAUSAS={};
+let CL=[], BASE_CL=[], pac={}, lanc={}, ledit=null, lconf=null, pedit=null, pconf=null, ORD_EF={}, RECESSO_EF=[], PAUSAS={};
 const dowsOf=c=>c.dows||(c.datas&&c.datas.length?[parse(c.datas[0]).getDay()]:[c.dow]);
 const naAgenda=(c,dt,s)=>c.datas?c.datas.includes(s):dowsOf(c).includes(dt.getDay());
 const ordDia=(c,d)=>{const i=(ORD_EF[d]||[]).indexOf(c.id);return i<0?99:i};
@@ -460,9 +461,20 @@ function viewEF(){
 const num=s=>{s=String(s==null?'':s).trim().replace(/[^\d.,-]/g,''); if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.'); const v=parseFloat(s); return isNaN(v)?0:v};
 const inp=v=>(Math.round(v*100)/100).toFixed(2).replace('.',',');
 const gdoc=ym=>gastos[ym]||(gastos[ym]={});
+const mDiff=(a,b)=>{const [y1,m1]=a.split('-').map(Number),[y2,m2]=b.split('-').map(Number);return (y2-y1)*12+(m2-m1)};
+function ocorre(l,ym){ // esse lançamento cai neste mês? devolve a etiqueta da parcela
+  const d=mDiff(l.ini,ym); if(d<0) return null;
+  const tipo=l.tipo||'unico';
+  if(tipo==='unico') return d===0?{label:''}:null;
+  if(tipo==='mensal') return {label:'todo mês'};
+  const at=l.atual||1, tot=l.total||1; if(at+d>tot) return null; return {label:(at+d)+'/'+tot,p:at+d};
+}
+const lancMes=ym=>Object.keys(lanc).filter(k=>lanc[k]).map(k=>({k,l:lanc[k],o:ocorre(lanc[k],ym)})).filter(x=>x.o);
+const lancConta=(ym,conta)=>lancMes(ym).filter(x=>(x.l.conta||'outros')===conta);
+const somaL=a=>a.reduce((t,x)=>t+(x.l.valor||0),0);
 function itensDe(ym){
   const g=gdoc(ym), ov=g.itens||{}, base=VAL[ym]||VAL.base, pg=PAGOS[ym]||[];
-  const lista=NOMES.map((n,i)=>{const o=ov['i'+i];return {n,i,v:o&&o.v!=null?o.v:base[i],p:o&&o.p!=null?!!o.p:!!pg[i]}});
+  const lista=NOMES.map((n,i)=>{const o=ov['i'+i],det=lancConta(ym,'i'+i),bv=o&&o.v!=null?o.v:base[i];return {n,i,v:det.length?(o&&o.soma?bv+somaL(det):somaL(det)):bv,base:bv,det:det.length,soma:!!(o&&o.soma),p:o&&o.p!=null?!!o.p:!!pg[i]}});
   return lista.concat((g.extras||[]).map((x,i)=>({n:x.n,v:x.v,p:!!x.p,custom:true,i})));
 }
 const cartaoDe=ym=>{const g=gdoc(ym);return {v:g.cartao!=null?g.cartao:(CARTAO[ym]||0),p:!!g.cartaoPago}};
@@ -480,7 +492,7 @@ function domReceb(ym){ // o domiciliar também é pago no mês seguinte ao atend
   return {v:CL.filter(c=>!c.ef).reduce((t,c)=>t+estimativa(c,ant,1),0),fonte:'app'};
 }
 function entradas(ym){const p=prefDe(ym),ef=efReceb(ym),dm=domReceb(ym);return {p,ef,dm,total:p+ef.v+dm.v}}
-function saidas(ym){const it=itensDe(ym),c=cartaoDe(ym);return {it,c,total:it.reduce((t,x)=>t+x.v,0)+c.v}}
+function saidas(ym){const it=itensDe(ym),c=cartaoDe(ym),ou=lancConta(ym,'outros');return {it,c,ou,total:it.reduce((t,x)=>t+x.v,0)+c.v+somaL(ou)}}
 const FONTE={extrato:'do extrato de outubro',manual:'valor digitado por você',app:'estimado pelo app: sessões já marcadas + as demais a 85% (faltas justificadas)'};
 function viewGastos(){
   const ym=gmes, e=entradas(ym), s=saidas(ym), sobra=e.total-s.total, [y,m]=ym.split('-').map(Number), ant=addM(ym,-1);
@@ -494,20 +506,79 @@ function viewGastos(){
     <div class="fld inline"><span>Domiciliar (atendimentos de ${MES[parseInt(ant.slice(5),10)-1]})</span>${mi('data-gk="dom"',e.dm.v)}</div>
     <p class="leg" style="margin-top:-6px">${e.dm.fonte==='manual'?'Valor digitado por você. Apague o valor para voltar ao cálculo do app.':e.dm.fonte==='antes'?'Atendimentos de antes de novembro ficam na sua planilha. Digite aqui o que você recebe neste mês, se quiser.':'Calculado pelas sessões do mês anterior: realizadas + as previstas sem marcação, direto da aba Mês.'}</p></div>`;
   const cartao=s.c, cn=CARTAO_NOTA[ym]||'Estimativa: parcelas que restam, assinaturas (~R$ 225) e gastos do dia a dia. Ajuste quando souber.';
-  const pagoV=s.it.filter(x=>x.p).reduce((t,x)=>t+x.v,0)+(cartao.p?cartao.v:0);
+  const pagoV=s.it.filter(x=>x.p).reduce((t,x)=>t+x.v,0)+(cartao.p?cartao.v:0)+somaL(s.ou.filter(x=>x.l.pagos&&x.l.pagos[ym]));
   h+=`<div class="card"><div class="row"><span class="nome">Saídas</span><b>${brl(s.total)}</b></div>
     <div class="row"><span class="meta">Já pago <b class="pos">${brl(pagoV)}</b></span><span class="meta">Falta pagar <b>${brl(s.total-pagoV)}</b></span></div>
     <div class="gi ${cartao.p?'pg':''}"><label class="gl"><input type="checkbox" data-gk="cartaopago" ${cartao.p?'checked':''} aria-label="Cartão pago"><span class="gn">Cartão (fatura)</span></label>${mi('data-gk="cartao"',cartao.v)}</div>
     <p class="leg" style="margin-top:-6px">${cn}</p>
-    ${s.it.map(x=>`<div class="gi ${x.p?'pg':''}"><label class="gl"><input type="checkbox" ${x.custom?`data-gk="xp" data-gi="${x.i}"`:`data-gk="ip" data-gi="${x.i}"`} ${x.p?'checked':''} aria-label="${esc(x.n)} pago"><span class="gn">${esc(x.n)}</span></label>${mi(x.custom?`data-gk="xv" data-gi="${x.i}"`:`data-gk="iv" data-gi="${x.i}"`,x.v)}${x.custom?`<button class="xbtn" data-gk="xdel" data-gi="${x.i}">Remover</button>`:''}</div>`).join('')}
+    ${s.it.map(x=>`<div class="gi ${x.p?'pg':''}"><label class="gl"><input type="checkbox" ${x.custom?`data-gk="xp" data-gi="${x.i}"`:`data-gk="ip" data-gi="${x.i}"`} ${x.p?'checked':''} aria-label="${esc(x.n)} pago"><span class="gn">${esc(x.n)}</span></label>${x.det?`<b class="detv">${brl(x.v)}</b>`:mi(x.custom?`data-gk="xv" data-gi="${x.i}"`:`data-gk="iv" data-gi="${x.i}"`,x.v)}${x.custom?`<button class="xbtn" data-gk="xdel" data-gi="${x.i}">Remover</button>`:''}</div>${x.det?`<p class="leg" style="margin-top:-6px">Soma de ${x.det} lançamento${x.det>1?'s':''} (veja abaixo, em Lançamentos). ${x.soma?'Somado ao':'Substitui o'} valor-base de ${brl(x.base)}.</p><label class="gl" style="margin-top:-4px"><input type="checkbox" style="width:22px;height:22px" data-gk="isoma" data-gi="${x.i}" ${x.soma?'checked':''}><span class="meta">Somar ao valor-base em vez de substituir</span></label>`:''}`).join('')}
     <form id="fg" class="two" style="align-items:end"><label for="gn">Novo gasto<input type="text" id="gn" placeholder="Ex.: Feira" required></label><label for="gv">Valor<input type="text" inputmode="decimal" id="gv" placeholder="0,00" required></label><button class="btn sm" type="submit" style="grid-column:1/-1">Adicionar gasto deste mês</button></form>
     <p class="leg">Marque ✔ no que já foi pago. Valores de ${MES[0]} em diante partem da sua planilha de dezembro e do resumo fixo/variável; o IPVA já foi quitado em novembro e a parcela do seguro vai até maio/27.</p></div>`;
+  h+=cardLanc(ym);
   let ac=0;
   const lin=GM.map(k=>{const en=entradas(k),sa=saidas(k),so=en.total-sa.total;ac+=so;const [yy,mm]=k.split('-').map(Number);
     return `<tr class="${k===ym?'cur':''}"><td>${MES[mm-1].slice(0,3)}/${String(yy).slice(2)}</td><td>${brl(Math.round(en.total))}</td><td>${brl(Math.round(sa.total))}</td><td class="${so<0?'neg':'pos'}">${brl(Math.round(so))}</td><td class="${ac<0?'neg':'pos'}">${brl(Math.round(ac))}</td></tr>`}).join('');
   h+=`<div class="card"><div class="nome">Panorama até maio/27</div><table class="pan"><thead><tr><th>Mês</th><th>Entra</th><th>Sai</th><th>Sobra</th><th>Acumulado</th></tr></thead><tbody>${lin}</tbody></table>
     <p class="leg">O Entrefases entra no mês seguinte ao trabalho. Janeiro e fevereiro refletem o recesso (23/12 a 11/01), a pausa da uma cliente em janeiro e as férias que você cadastrar na aba Outro dia.</p></div>`;
   return h;
+}
+
+function lancForm(ym){
+  const ed=ledit&&lanc[ledit]?lanc[ledit]:null;
+  const opMes=GM.map(k=>`<option value="${k}" ${(ed?ed.ini:ym)===k?'selected':''}>${nomeMes(k)}</option>`).join('');
+  const opConta=NOMES.map((n,i)=>`<option value="i${i}" ${ed&&ed.conta==='i'+i?'selected':''}>${esc(n)} (soma no valor dele)</option>`).join('')+`<option value="outros" ${!ed||ed.conta==='outros'?'selected':''}>Outro gasto (linha própria)</option>`;
+  const tp=ed?ed.tipo||'unico':'unico';
+  return `<form id="fl" class="card" style="margin-top:10px">
+    <div class="nome">${ed?'Editar lançamento':'Novo lançamento'}</div>
+    <label for="ld">Descrição<input type="text" id="ld" required value="${esc(ed?ed.desc:'')}" placeholder="Ex.: Sofá"></label>
+    <div class="two"><label for="lv">Valor (de cada parcela)<input type="text" inputmode="decimal" id="lv" required value="${ed?inp(ed.valor):''}" placeholder="0,00"></label>
+    <label for="ldia">Dia do vencimento (opcional)<input type="text" inputmode="numeric" id="ldia" value="${ed&&ed.dia?ed.dia:''}" placeholder="Ex.: 10"></label></div>
+    <label for="lc">Onde entra<select id="lc">${opConta}</select></label>
+    <label for="lg">Grupo, se for "Outro gasto" (opcional)<input type="text" id="lg" value="${esc(ed&&ed.grupo?ed.grupo:'')}" placeholder="Ex.: Cadelas · Klarissa"></label>
+    <label for="lt">Como é cobrado<select id="lt"><option value="unico" ${tp==='unico'?'selected':''}>Uma vez só</option><option value="parcelado" ${tp==='parcelado'?'selected':''}>Parcelado</option><option value="mensal" ${tp==='mensal'?'selected':''}>Todo mês</option></select></label>
+    <div class="two"><label for="la">Parcela deste mês (só se parcelado)<input type="text" inputmode="numeric" id="la" value="${ed&&ed.atual?ed.atual:''}" placeholder="Ex.: 8"></label>
+    <label for="ln">Total de parcelas<input type="text" inputmode="numeric" id="ln" value="${ed&&ed.total?ed.total:''}" placeholder="Ex.: 12"></label></div>
+    <label for="lm">Começa em<select id="lm">${opMes}</select></label>
+    <button class="btn sm" type="submit" style="margin-top:10px">${ed?'Salvar alterações':'Adicionar lançamento'}</button>${ed?' <button class="btn sm alt" type="button" data-lcancel="1">Cancelar</button>':''}
+  </form>`;
+}
+function cardLanc(ym){
+  const todos=lancMes(ym); let h=`<div class="card"><div class="row"><span class="nome">Lançamentos de ${MES[parseInt(ym.slice(5),10)-1]}</span><b>${brl(somaL(todos))}</b></div>
+    <p class="leg">Parcelas e gastos que compõem as contas abaixo. As parcelas seguem sozinhas para os meses seguintes.</p>`;
+  const linha=x=>{const l=x.l,pg=x.l.pagos&&x.l.pagos[ym];
+    return `<div class="gi ${(l.conta||'outros')==='outros'&&pg?'pg':''}"><div>${(l.conta||'outros')==='outros'?`<label class="gl"><input type="checkbox" data-lpago="${x.k}" ${pg?'checked':''} aria-label="${esc(l.desc)} pago"><span class="gn">${esc(l.desc)}</span></label>`:`<span class="gn">${esc(l.desc)}</span>`}
+      <div class="meta">${[x.o.label?'parcela '+x.o.label:'',l.dia?'vence dia '+l.dia:''].filter(Boolean).join(' · ')}</div></div><b>${brl(l.valor)}</b></div>
+      <div class="acts"><div class="grp"><button class="btn sm alt" data-ledit="${x.k}">Editar</button><button class="btn sm alt" data-ldel="${x.k}">${lconf===x.k?'Toque de novo para remover':'Remover'}</button></div></div>`};
+  const ordem=NOMES.map((n,i)=>({c:'i'+i,t:n})).concat([{c:'outros',t:'Outros gastos'}]);
+  ordem.forEach(o=>{
+    const it=lancConta(ym,o.c); if(!it.length) return;
+    if(o.c==='outros'){
+      const gr={}; it.forEach(x=>{(gr[x.l.grupo||'Sem grupo']=gr[x.l.grupo||'Sem grupo']||[]).push(x)});
+      Object.keys(gr).sort().forEach(g=>{h+=`<div class="row" style="margin-top:10px"><span class="nome">${esc(g)}</span><b>${brl(somaL(gr[g]))}</b></div>`+gr[g].map(linha).join('')});
+    } else h+=`<div class="row" style="margin-top:10px"><span class="nome">${esc(o.t)}</span><b>${brl(somaL(it))}</b></div>`+it.map(linha).join('');
+  });
+  if(!todos.length) h+=`<div class="empty">Nenhum lançamento neste mês.</div>`;
+  // parcelas em andamento
+  const and=Object.keys(lanc).filter(k=>lanc[k]&&lanc[k].tipo==='parcelado').map(k=>{const l=lanc[k],d=mDiff(l.ini,ym),at=l.atual||1,tot=l.total||1;
+    if(d<0||at+d>tot) return null; const p=at+d, faltam=tot-p, ate=addM(ym,faltam); return {l,p,tot,faltam,resto:l.valor*(faltam+1),ate}}).filter(Boolean).sort((a,b)=>a.ate.localeCompare(b.ate));
+  if(and.length){
+    h+=`<div class="nome" style="margin-top:14px">Parcelas em andamento</div>`+and.map(a=>`<div class="row"><span class="meta">${esc(a.l.desc)} · ${a.p}/${a.tot}${a.faltam?` · mais ${a.faltam} depois desta (até ${MES[parseInt(a.ate.slice(5),10)-1].slice(0,3)}/${a.ate.slice(2,4)})`:' · última'}</span><span class="meta">${brl(a.resto)} no total</span></div>`).join('')+`<div class="row"><span class="meta"><b>Ainda falta pagar em parcelas (inclui este mês)</b></span><b>${brl(and.reduce((t,a)=>t+a.resto,0))}</b></div>`;
+  }
+  return h+`</div>`+lancForm(ym);
+}
+async function salvaLanc(){
+  const g=id=>document.getElementById(id).value.trim();
+  const desc=g('ld'), valor=num(g('lv')); if(!desc||!valor){toast('Preencha a descrição e o valor.');return}
+  const tipo=g('lt'), atual=parseInt(g('la'),10)||0, total=parseInt(g('ln'),10)||0;
+  if(tipo==='parcelado'&&(!atual||!total||atual>total)){toast('Informe a parcela deste mês e o total de parcelas (ex.: 8 de 12).');return}
+  const obj={desc,valor,conta:g('lc'),tipo,ini:g('lm')};
+  if(g('lg')) obj.grupo=g('lg'); if(g('ldia')) obj.dia=g('ldia');
+  if(tipo==='parcelado'){obj.atual=atual;obj.total=total}
+  const k=ledit&&lanc[ledit]?ledit:'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+  if(lanc[k]&&lanc[k].pagos) obj.pagos=lanc[k].pagos;
+  const antes=lanc[k]; lanc[k]=obj; ledit=null; render();
+  try{await db.doc('lancamentos/'+k).set(obj); toast('Lançamento salvo.')}
+  catch(e){if(antes)lanc[k]=antes;else delete lanc[k];render();toast('Não consegui salvar. Tente de novo.')}
 }
 async function saveG(ym){
   if(!db){toast('Entre na sua conta para salvar.');return}
@@ -520,9 +591,10 @@ function gChange(t){
   else if(k==='dom'){ if(String(t.value).trim()==='') delete g.dom; else g.dom=num(t.value); }
   else if(k==='cartao') g.cartao=num(t.value);
   else if(k==='cartaopago') g.cartaoPago=t.checked;
+  else if(k==='isoma'){g.itens=g.itens||{};g.itens['i'+i]=Object.assign({},g.itens['i'+i],{soma:t.checked})}
   else if(k==='iv'||k==='ip'){
     const cur=itensDe(ym).find(x=>!x.custom&&x.i===i); g.itens=g.itens||{};
-    g.itens['i'+i]={v:k==='iv'?num(t.value):cur.v,p:k==='ip'?t.checked:cur.p};
+    g.itens['i'+i]=cur.det?Object.assign({},g.itens['i'+i],{p:t.checked}):{v:k==='iv'?num(t.value):cur.v,p:k==='ip'?t.checked:cur.p};
   }
   else if(k==='xv'||k==='xp'){ const x=(g.extras||[])[i]; if(!x) return; if(k==='xv') x.v=num(t.value); else x.p=t.checked; }
   else return;
@@ -642,6 +714,11 @@ document.addEventListener('click',async ev=>{
   if(t.dataset.fdel){const k=t.dataset.fdel,antes=ferias[k];delete ferias[k];render();
     if(db){try{await db.doc('ferias/'+k).delete()}catch(e){ferias[k]=antes;render();toast('Não consegui remover.')}}return}
   if(t.dataset.gk==='xdel'){const g=gdoc(gmes);(g.extras||[]).splice(+t.dataset.gi,1);render();saveG(gmes);return}
+  if(t.dataset.ledit){ledit=t.dataset.ledit;lconf=null;render();const f=document.getElementById('fl');if(f)f.scrollIntoView({block:'center'});return}
+  if(t.dataset.lcancel){ledit=null;render();return}
+  if(t.dataset.ldel){const k=t.dataset.ldel; if(lconf!==k){lconf=k;render();return}
+    lconf=null;const antes=lanc[k];delete lanc[k];render();
+    try{await db.doc('lancamentos/'+k).delete()}catch(e){lanc[k]=antes;render();toast('Não consegui remover.')}return}
   if(t.dataset.pedit){pedit=t.dataset.pedit;pconf=null;render();window.scrollTo(0,document.body.scrollHeight);return}
   if(t.dataset.pcancel){pedit=null;render();return}
   if(t.dataset.premove){const k=t.dataset.premove;
@@ -666,6 +743,7 @@ document.addEventListener('change',ev=>{
   const t=ev.target;
   if(t.id==='dr'&&t.value) dataRecibo=t.value;
   if(t.id==='fc'){const c=CL.find(x=>x.id===t.value);document.getElementById('fs').innerHTML=optsStatus(c)}
+  if(t.dataset&&t.dataset.lpago){const k=t.dataset.lpago,l=lanc[k]; if(l){l.pagos=Object.assign({},l.pagos); if(t.checked) l.pagos[gmes]=true; else delete l.pagos[gmes]; render(); if(db) db.doc('lancamentos/'+k).set(l).catch(()=>toast('Não consegui salvar. Tente de novo.'))}return}
   if(t.dataset&&t.dataset.gk) gChange(t);
 });
 document.addEventListener('submit',async ev=>{
@@ -679,6 +757,7 @@ document.addEventListener('submit',async ev=>{
     if(cur===st){toast('Esse dia já está registrado assim.');return}
     if(cur) delete docs[key(s,c)];
     setStatus(c,s,st); toast(`${c.nome}, ${br(s)}: ${ST[st].t}.`);
+  } else if(id==='fl'){ev.preventDefault();await salvaLanc();
   } else if(id==='fp'){ev.preventDefault();await salvaPessoa();
   } else if(id==='fr'){
     ev.preventDefault();
@@ -727,7 +806,7 @@ function iniciaDados(){
   if(listening) return; listening=true;
   let timer=setTimeout(()=>{if(!loaded)aviso('Ainda não consegui carregar os dados salvos. Se continuar assim, confira sua conexão.')},10000);
   const snapMap=(nome,set)=>db.collection(nome).onSnapshot(snap=>{const n={};snap.docs.forEach(d=>{const v=d.data();if(v)n[d.id]=JSON.parse(JSON.stringify(v))});set(n);render()},()=>{});
-  snapMap('pacientes',n=>{pac=n;rebuildCL()}); snapMap('evolucoes',n=>evo=n); snapMap('extras',n=>extras=n); snapMap('ferias',n=>ferias=n); snapMap('gastos',n=>gastos=n);
+  snapMap('pacientes',n=>{pac=n;rebuildCL()}); snapMap('lancamentos',n=>lanc=n); snapMap('evolucoes',n=>evo=n); snapMap('extras',n=>extras=n); snapMap('ferias',n=>ferias=n); snapMap('gastos',n=>gastos=n);
   db.collection('atendimentos').onSnapshot(snap=>{
     loaded=true; clearTimeout(timer); aviso('');
     const n={}; snap.docs.forEach(d=>{const v=d.data(); if(v) n[d.id]=JSON.parse(JSON.stringify(v))});
