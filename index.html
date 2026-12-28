@@ -156,16 +156,18 @@ table.pan{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;
 window.fbReady=new Promise(r=>{window.__fbResolve=r});
 let MOD={};
 // ---- Dados pessoais: vêm do banco depois do login (config/app), nada fica no código ----
-let CL=[], BASE_CL=[], pac={}, lanc={}, ledit=null, lconf=null, pedit=null, pconf=null, ORD_EF={}, RECESSO_EF=[], PAUSAS={};
+let CL=[], BASE_CL=[], aj={}, pac={}, lanc={}, ledit=null, lconf=null, pedit=null, pconf=null, ORD_EF={}, RECESSO_EF=[], PAUSAS={};
 const dowsOf=c=>c.dows||(c.datas&&c.datas.length?[parse(c.datas[0]).getDay()]:[c.dow]);
-const naAgenda=(c,dt,s)=>c.datas?c.datas.includes(s):dowsOf(c).includes(dt.getDay());
+const naAgenda=(c,dt,s)=>(!c.ini||s>=c.ini)&&(!c.fim||s<=c.fim)&&(c.datas?c.datas.includes(s):dowsOf(c).includes(dt.getDay()));
 const ordDia=(c,d)=>{const i=(ORD_EF[d]||[]).indexOf(c.id);return i<0?99:i};
 function sortCL(){CL.sort((a,b)=>dowsOf(a)[0]-dowsOf(b)[0]||a.hora.localeCompare(b.hora)||ordDia(a,dowsOf(a)[0])-ordDia(b,dowsOf(b)[0])||a.nome.localeCompare(b.nome))}
 let NOMES=[], VAL={base:[]}, PAGOS={}, CARTAO={}, CARTAO_NOTA={}, EF_HIST={}, PREF={}, PREF_BASE=0, EF_FATOR=0.85;
 function rebuildCL(){ // clientes da configuração + pessoas cadastradas no app (aba Pessoas)
   const ex=Object.keys(pac).filter(k=>pac[k]).map(k=>{const p=pac[k],ds=p.datas&&p.datas.length;
-    return {id:'p-'+k,pid:k,nome:p.nome,completo:p.completo||p.nome,hora:p.hora||'',valor:p.valor||0,desc:p.desc||'Terapia Ocupacional',datas:ds?p.datas.slice().sort():undefined,dows:ds?undefined:(p.dows||[]),ef:false,novo:true}});
-  CL=BASE_CL.concat(ex); sortCL();
+    return {id:'p-'+k,pid:k,nome:p.nome,completo:p.completo||p.nome,hora:p.hora||'',valor:p.valor||0,desc:p.desc||'Terapia Ocupacional',datas:ds?p.datas.slice().sort():undefined,dows:ds?undefined:(p.dows||[]),ef:!!p.ef,ini:p.ini||undefined,fim:p.fim||undefined,novo:true}});
+  const base=BASE_CL.map(c=>{const a=aj[c.id]; if(!a) return c; const o=Object.assign({},c);
+    if(a.hora) o.hora=a.hora; if(a.valor) o.valor=a.valor; if(a.dows&&a.dows.length) o.dows=a.dows; if(a.ini) o.ini=a.ini; if(a.fim) o.fim=a.fim; return o});
+  CL=base.concat(ex); sortCL();
 }
 function applyConfig(c){
   BASE_CL=c.CL||[]; ORD_EF=c.ORD_EF||{}; RECESSO_EF=c.RECESSO_EF||[]; PAUSAS=c.PAUSAS||{}; rebuildCL();
@@ -311,6 +313,11 @@ const viewHoje=()=>viewDia(false);
 // ---- Totais do mês ----
 const extrasMes=ym=>Object.entries(extras).filter(([k,x])=>x.data&&x.data.startsWith(ym)).map(([k,x])=>({k,...x})).sort((a,b)=>a.data.localeCompare(b.data));
 const extrasTot=ym=>extrasMes(ym).reduce((t,x)=>t+(x.valor||0),0);
+function ativoNoMes(c,ym){ // quem já saiu (ou ainda não entrou) não aparece nos meses sem atendimento
+  if(docsMes(c,ym).length) return true;
+  if(c.datas) return c.datas.some(d=>d.startsWith(ym));
+  return (!c.fim||c.fim>=ym+'-01')&&(!c.ini||c.ini<=ym+'-31');
+}
 function linhaMes(c,ym){
   const ag=agendadas(c,ym), marcas=docsMes(c,ym), q=m=>m.qtd||1;
   const n=st=>marcas.filter(m=>m.status===st).length;
@@ -326,7 +333,7 @@ function linhaMes(c,ym){
   return {c,ag,marcas,real,prev,ok:marcas.filter(m=>m.status==='✔').reduce((t,m)=>t+q(m),0),to:n('D'),cli:n('C'),j:n('J'),nj:marcas.filter(m=>m.status==='N').reduce((t,m)=>t+q(m),0)};
 }
 function resumoMes(ym){
-  const linhas=CL.map(c=>linhaMes(c,ym));
+  const linhas=CL.filter(c=>ativoNoMes(c,ym)).map(c=>linhaMes(c,ym));
   const soma=(ef,k)=>linhas.filter(l=>!!l.c.ef===ef).reduce((t,l)=>t+l[k],0);
   return {linhas,dom:{real:soma(false,'real'),prev:soma(false,'prev')},ef:{real:soma(true,'real'),prev:soma(true,'prev')},ex:extrasTot(ym)};
 }
@@ -367,39 +374,63 @@ const optsStatus=c=>(c&&c.ef?['✔','J','N','D']:['✔','D','C']).map(k=>`<optio
 function descPessoa(p){
   const ds=p.datas&&p.datas.length;
   const quando=ds?p.datas.slice().sort().map(br).join(', '):((p.dows||[]).map(d=>DOW[d]).join(' e ')||'sem dias definidos');
-  return quando+(p.hora?' · '+p.hora:'')+(p.valor?' · '+brl(p.valor)+' por sessão':'');
+  return quando+(p.hora?' · '+p.hora:'')+(p.valor?' · '+brl(p.valor)+' por sessão':'')+(p.ini?' · começa em '+br(p.ini):'')+(p.fim?' · encerra em '+br(p.fim):'');
+}
+function edDe(){
+  if(!pedit) return null;
+  if(pedit.startsWith('base:')){const id=pedit.slice(5), c=CL.find(x=>x.id===id); if(!c) return null;
+    return {base:true,id,nome:c.nome,hora:c.hora||'',valor:c.valor,dows:dowsOf(c).filter(d=>d!=null),ini:c.ini||'',fim:c.fim||'',ef:!!c.ef}}
+  const p=pac[pedit]; return p?Object.assign({base:false},p,{ini:p.ini||'',fim:p.fim||''}):null;
+}
+function cartaoPessoa(c){
+  const k=c.novo?c.pid:'base:'+c.id;
+  return `<div class="card"><div class="row"><span class="nome">${esc(c.nome)}</span></div>
+    <div class="meta">${esc(descPessoa({datas:c.datas,dows:dowsOf(c).filter(d=>d!=null),hora:c.hora,valor:c.valor,ini:c.ini,fim:c.fim}))}</div>
+    <div class="acts"><div class="grp"><button class="btn sm alt" data-pedit="${esc(k)}">Editar</button>${c.novo?`<button class="btn sm alt" data-premove="${esc(c.pid)}">${pconf===c.pid?'Toque de novo para remover':'Remover'}</button>`:''}</div></div></div>`;
 }
 function viewPessoas(){
-  const ids=Object.keys(pac).filter(k=>pac[k]).sort((a,b)=>pac[a].nome.localeCompare(pac[b].nome));
-  const ed=pedit&&pac[pedit]?pac[pedit]:null, ds=ed&&ed.datas?ed.datas:[], dw=ed&&ed.dows?ed.dows:[];
-  let h=`<section class="sec"><h2>Pessoas cadastradas</h2>`;
-  h+=ids.length?ids.map(k=>{const p=pac[k];return `<div class="card"><div class="row"><span class="nome">${esc(p.nome)}</span></div>
-    <div class="meta">${esc(descPessoa(p))}</div>
-    <div class="acts"><div class="grp"><button class="btn sm alt" data-pedit="${esc(k)}">Editar</button><button class="btn sm alt" data-premove="${esc(k)}">${pconf===k?'Toque de novo para remover':'Remover'}</button></div></div></div>`}).join('')
-   :`<div class="empty">Ninguém cadastrado ainda. Use o formulário abaixo.</div>`;
-  h+=`</section><section class="sec"><h2>${ed?'Editar pessoa':'Nova pessoa'}</h2>
+  const ed=edDe(), ds=ed&&ed.datas?ed.datas:[], dw=ed&&ed.dows?ed.dows:[];
+  const sec=(t,l)=>l.length?`<section class="sec"><h2>${t}</h2>${l.map(cartaoPessoa).join('')}</section>`:'';
+  let h=sec('Entrefases · crianças',CL.filter(c=>c.ef))+sec('Domiciliares',CL.filter(c=>!c.ef&&!c.novo))+sec('Outras pessoas cadastradas',CL.filter(c=>!c.ef&&c.novo));
+  h+=`<section class="sec"><h2>${ed?'Editar '+esc(ed.nome):'Nova pessoa'}</h2>
   <form id="fp" class="card">
-    <label for="pn">Nome<input type="text" id="pn" required value="${esc(ed?ed.nome:'')}" placeholder="Como aparece no app"></label>
-    <label for="pc">Nome completo, para o recibo (opcional)<input type="text" id="pc" value="${esc(ed&&ed.completo!==ed.nome?ed.completo||'':'')}"></label>
+    <label for="pn">Nome<input type="text" id="pn" required ${ed&&ed.base?'readonly':''} value="${esc(ed?ed.nome:'')}" placeholder="Como aparece no app"></label>
+    ${ed&&ed.base?'':`<label for="pc">Nome completo, para o recibo (opcional)<input type="text" id="pc" value="${esc(ed&&ed.completo!==ed.nome?ed.completo||'':'')}"></label>
+    <label class="gl" style="margin:6px 0"><input type="checkbox" id="pef" style="width:22px;height:22px" ${ed&&ed.ef?'checked':''}><span class="gn">Criança do Entrefases (R$ 100 por sessão, se não informar outro valor)</span></label>
     <p class="leg">Datas avulsas (uma avaliação, por exemplo). Preencha as datas que forem:</p>
     <div class="two"><label for="pd1">Data 1<input type="date" id="pd1" value="${ds[0]||''}"></label><label for="pd2">Data 2<input type="date" id="pd2" value="${ds[1]||''}"></label>
-    <label for="pd3">Data 3<input type="date" id="pd3" value="${ds[2]||''}"></label><label for="pd4">Data 4<input type="date" id="pd4" value="${ds[3]||''}"></label></div>
-    <p class="leg">Ou, se for toda semana, marque os dias (deixe as datas em branco):</p>
+    <label for="pd3">Data 3<input type="date" id="pd3" value="${ds[2]||''}"></label><label for="pd4">Data 4<input type="date" id="pd4" value="${ds[3]||''}"></label></div>`}
+    <p class="leg">${ed&&ed.base?'Dias da semana:':'Ou, se for toda semana, marque os dias (deixe as datas em branco):'}</p>
     <div class="two">${[1,2,3,4,5,6].map(d=>`<label class="gl"><input type="checkbox" name="pw" value="${d}" ${dw.includes(d)?'checked':''}><span class="gn">${DOW[d]}</span></label>`).join('')}</div>
     <div class="two"><label for="ph">Horário<input type="text" id="ph" value="${esc(ed?ed.hora||'':'')}" placeholder="Ex.: 15:30"></label><label for="pv">Valor por sessão (R$)<input type="text" inputmode="decimal" id="pv" value="${ed&&ed.valor?inp(ed.valor):''}" placeholder="0,00"></label></div>
-    <label for="pdesc">Descrição no recibo (opcional)<input type="text" id="pdesc" value="${esc(ed?ed.desc||'':'')}" placeholder="Ex.: Avaliação em Terapia Ocupacional"></label>
+    <div class="two"><label for="pini">Começa a atender em<input type="date" id="pini" value="${ed?ed.ini:''}"></label><label for="pfim">Último dia de atendimento<input type="date" id="pfim" value="${ed?ed.fim:''}"></label></div>
+    <p class="leg">Deixe "Último dia" em branco se a pessoa continua. Quem sai deixa de aparecer na agenda e na previsão depois dessa data, e o histórico fica guardado.</p>
+    ${ed&&ed.base?'':`<label for="pdesc">Descrição no recibo (opcional)<input type="text" id="pdesc" value="${esc(ed?ed.desc||'':'')}" placeholder="Ex.: Avaliação em Terapia Ocupacional"></label>`}
     <button class="btn sm" type="submit" style="margin-top:10px">${ed?'Salvar alterações':'Adicionar pessoa'}</button>${ed?' <button class="btn sm alt" type="button" data-pcancel="1">Cancelar</button>':''}
-  </form><p class="leg">A pessoa aparece em Hoje, em Mês e no recibo, como as outras. Os dados ficam só no seu banco.</p></section>`;
+  </form><p class="leg">Os dados ficam só no seu banco.</p></section>`;
   return h;
 }
 async function salvaPessoa(){
-  const g=id=>document.getElementById(id).value.trim();
+  const g=id=>{const e=document.getElementById(id);return e?e.value.trim():''};
+  const ed=edDe(), dows=[...document.querySelectorAll('input[name=pw]:checked')].map(x=>+x.value);
+  const ini=g('pini'), fim=g('pfim');
+  if(ini&&fim&&fim<ini){toast('O último dia vem antes do primeiro dia.');return}
+  if(ed&&ed.base){ // criança ou cliente da configuração: guarda só os ajustes
+    const bc=BASE_CL.find(x=>x.id===ed.id)||{}, obj={}; // só guarda o que mudou em relação à configuração
+    if(g('ph')&&g('ph')!==(bc.hora||'')) obj.hora=g('ph'); if(num(g('pv'))&&num(g('pv'))!==bc.valor) obj.valor=num(g('pv'));
+    if(dows.length&&JSON.stringify(dows)!==JSON.stringify(dowsOf(bc).filter(d=>d!=null))) obj.dows=dows; if(ini) obj.ini=ini; if(fim) obj.fim=fim;
+    const antes=aj[ed.id]; aj[ed.id]=obj; pedit=null; rebuildCL(); render();
+    try{await db.doc('ajustes/'+ed.id).set(obj); toast(ed.nome+' atualizada.')}
+    catch(e){if(antes)aj[ed.id]=antes;else delete aj[ed.id];rebuildCL();render();toast('Não consegui salvar. Tente de novo.')}
+    return;
+  }
   const nome=g('pn'); if(!nome){toast('Escreva o nome.');return}
   const datas=['pd1','pd2','pd3','pd4'].map(g).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).sort();
   if(datas.some(d=>d<INICIO+'-01')){toast('Escolha datas a partir de novembro de 2026.');return}
-  const dows=[...document.querySelectorAll('input[name=pw]:checked')].map(x=>+x.value);
   if(!datas.length&&!dows.length){toast('Escolha ao menos uma data ou um dia da semana.');return}
-  const obj={nome,completo:g('pc')||nome,hora:g('ph'),valor:num(g('pv')),desc:g('pdesc')||(datas.length?'Avaliação em Terapia Ocupacional':'Terapia Ocupacional')};
+  const ef=document.getElementById('pef').checked;
+  const obj={nome,completo:g('pc')||nome,hora:g('ph'),valor:num(g('pv'))||(ef?100:0),desc:g('pdesc')||(ef?'Entrefases':datas.length?'Avaliação em Terapia Ocupacional':'Terapia Ocupacional')};
+  if(ef) obj.ef=true; if(ini) obj.ini=ini; if(fim) obj.fim=fim;
   if(datas.length) obj.datas=datas; else obj.dows=dows;
   const k=pedit&&pac[pedit]?pedit:(nome.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'pessoa')+'-'+Math.random().toString(36).slice(2,6);
   const antes=pac[k]; pac[k]=obj; pedit=null; rebuildCL(); render();
@@ -659,7 +690,7 @@ function pendMes(ym){return pendentes(false).filter(x=>x.s.startsWith(ym)).lengt
 let dataRecibo=todayS;
 function docsCard(r){
   const [y,m]=mes.split('-').map(Number);
-  const linhas=CL.filter(c=>!c.ef).map(c=>{const n=realizadas(c,mes).length;
+  const linhas=CL.filter(c=>!c.ef&&ativoNoMes(c,mes)).map(c=>{const n=realizadas(c,mes).length;
     return `<div class="row"><span>${c.nome}</span><span class="meta">${n?`${n} atend. · recibo + ${c.plano?'ata do plano + relatório':'frequência'}`:'sem atendimentos realizados'}</span></div>`}).join('');
   const pend=pendMes(mes);
   return `<div class="card"><div class="row"><span class="nome">Documentos de ${MES[m-1]}</span></div>${linhas}
@@ -806,7 +837,7 @@ function iniciaDados(){
   if(listening) return; listening=true;
   let timer=setTimeout(()=>{if(!loaded)aviso('Ainda não consegui carregar os dados salvos. Se continuar assim, confira sua conexão.')},10000);
   const snapMap=(nome,set)=>db.collection(nome).onSnapshot(snap=>{const n={};snap.docs.forEach(d=>{const v=d.data();if(v)n[d.id]=JSON.parse(JSON.stringify(v))});set(n);render()},()=>{});
-  snapMap('pacientes',n=>{pac=n;rebuildCL()}); snapMap('lancamentos',n=>lanc=n); snapMap('evolucoes',n=>evo=n); snapMap('extras',n=>extras=n); snapMap('ferias',n=>ferias=n); snapMap('gastos',n=>gastos=n);
+  snapMap('pacientes',n=>{pac=n;rebuildCL()}); snapMap('lancamentos',n=>lanc=n); snapMap('ajustes',n=>{aj=n;rebuildCL()}); snapMap('evolucoes',n=>evo=n); snapMap('extras',n=>extras=n); snapMap('ferias',n=>ferias=n); snapMap('gastos',n=>gastos=n);
   db.collection('atendimentos').onSnapshot(snap=>{
     loaded=true; clearTimeout(timer); aviso('');
     const n={}; snap.docs.forEach(d=>{const v=d.data(); if(v) n[d.id]=JSON.parse(JSON.stringify(v))});
